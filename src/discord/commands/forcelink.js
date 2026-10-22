@@ -17,7 +17,7 @@ export default {
     .setName('forcelink')
     .setDescription('(Staff) Vincula à força um usuário a uma conta do WynnCraft')
     .addUserOption((o) => o.setName('user').setDescription('Usuário do Discord').setRequired(true))
-    .addStringOption((o) => o.setName('nick').setDescription('Nick no WynnCraft').setRequired(true))
+    .addStringOption((o) => o.setName('nick').setDescription('Nick ou UUID no WynnCraft').setRequired(true))
     .toJSON(),
 
   async execute(interaction) {

@@ -122,28 +122,82 @@ function request(path, { fresh = false } = {}) {
   return run;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
+
+/** UUID de conta do Minecraft, com ou sem hífens. */
+export function isUuid(s) {
+  return UUID_RE.test(String(s ?? '').trim());
+}
+
+/** O mesmo UUID escrito do jeito da Mojang (sem hífens) ou do Wynn (com). */
+const semHifen = (uuid) => String(uuid).replace(/-/g, '').toLowerCase();
+
 /**
- * O corpo do 300 é um mapa `uuid -> { storedName, uuid }`. Algumas respostas
- * trazem só a string do nome no lugar do objeto, então os dois formatos são
- * aceitos. Sai uma lista simples de `{ uuid, username }`.
+ * Hoje os candidatos do 300 vêm em `objects` (`uuid -> { username, rank, ... }`),
+ * ao lado de `error`, `detail` e `code`. O formato antigo era o mapa solto no
+ * corpo, às vezes só com a string do nome, e continua aceito. Ler o corpo novo
+ * como o mapa antigo virava `error`, `detail`... como "candidatos" sem nome:
+ * nenhum nick casava, e todo 300 acabava em "mais de uma conta", até com a
+ * grafia exata. Sai uma lista simples de `{ uuid, username }`.
  */
 function normalizeChoices(body) {
   if (!body || typeof body !== 'object') return [];
+  const mapa = body.objects && typeof body.objects === 'object' ? body.objects : body;
   const out = [];
-  for (const [uuid, v] of Object.entries(body)) {
-    const username = typeof v === 'string' ? v : v?.storedName ?? v?.username ?? null;
+  for (const [uuid, v] of Object.entries(mapa)) {
+    const username = typeof v === 'string' ? v : v?.username ?? v?.storedName ?? null;
     out.push({ uuid: v?.uuid ?? uuid, username });
   }
-  return out.filter((c) => c.uuid);
+  return out.filter((c) => isUuid(c.uuid));
 }
 
 /**
- * Consulta de jogador com o 300 resolvido.
+ * Quem é o dono do nick HOJE, segundo a Mojang.
+ *
+ * O `username` do 300 é o último nome que o Wynn viu. Conta que trocou de nick e
+ * não voltou ao servidor segue com o nome antigo, e é assim que `cabrtio` e
+ * `Cabrtio` aparecem lado a lado. A Mojang não tem esse atraso: um nome tem um
+ * dono só, sem diferença de caixa.
+ *
+ * @returns {Promise<{uuid: string|null}|null>} `{ uuid }` sem hífens, `{ uuid: null }`
+ *   se o nome não tem dono, ou `null` se não deu para perguntar.
+ */
+async function mojangOwner(nick) {
+  try {
+    const res = await fetch(`https://api.mojang.com/users/profiles/minecraft/${encodeURIComponent(nick)}`, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (res.status === 204 || res.status === 404) return { uuid: null };
+    if (!res.ok) return null;
+    const body = await res.json();
+    return typeof body?.id === 'string' ? { uuid: semHifen(body.id) } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Qual candidato do 300 é o nick que foi pedido, ou null.
  *
  * A escolha é conservadora de propósito: vincular a conta ERRADA é pior que não
- * vincular. Só decidimos quando não há dúvida — grafia idêntica, ou um único
- * candidato que case ignorando a caixa. Fora isso o erro sobe com a lista de
- * candidatos, para quem chamou dizer à staff qual grafia usar.
+ * vincular. A Mojang decide quando responde, e se o dono atual não estiver entre
+ * os candidatos, todos são nomes velhos e ninguém é escolhido. Sem a Mojang,
+ * vale só o que não deixa dúvida: grafia idêntica, ou um único candidato que
+ * case ignorando a caixa.
+ */
+async function pickChoice(alvo, choices) {
+  const dono = await mojangOwner(alvo);
+  if (dono) return choices.find((c) => semHifen(c.uuid) === dono.uuid) ?? null;
+
+  const exato = choices.filter((c) => c.username === alvo);
+  const semCaixa = choices.filter((c) => c.username?.toLowerCase() === alvo.toLowerCase());
+  return exato.length === 1 ? exato[0] : semCaixa.length === 1 ? semCaixa[0] : null;
+}
+
+/**
+ * Consulta de jogador com o 300 resolvido (ver pickChoice). Sem escolha, o erro
+ * sobe com a lista de candidatos, para quem chamou mostrá-los à staff.
  */
 async function playerLookup(nick, opts) {
   const alvo = String(nick ?? '').trim();
@@ -153,9 +207,7 @@ async function playerLookup(nick, opts) {
     if (e?.code !== 'multiple_choices') throw e;
 
     const choices = e.choices ?? [];
-    const exato = choices.filter((c) => c.username === alvo);
-    const semCaixa = choices.filter((c) => c.username?.toLowerCase() === alvo.toLowerCase());
-    const escolhido = exato.length === 1 ? exato[0] : semCaixa.length === 1 ? semCaixa[0] : null;
+    const escolhido = await pickChoice(alvo, choices);
 
     if (!escolhido) {
       e.message = `WynnCraft API: "${alvo}" corresponde a mais de uma conta (${

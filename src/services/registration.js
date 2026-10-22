@@ -7,7 +7,7 @@ import {
   TextInputStyle,
 } from 'discord.js';
 import { collections } from '../db/mongo.js';
-import { wynn, isRateLimited, isAmbiguousPlayer } from '../wynn/api.js';
+import { wynn, isRateLimited, isAmbiguousPlayer, isUuid } from '../wynn/api.js';
 import { getConfig } from '../config/guildConfig.js';
 import { optional } from '../config/env.js';
 import { audit } from './audit.js';
@@ -346,7 +346,9 @@ async function notifyRecruitAlert(client, cfg, { player, kind, discordId }) {
  */
 async function performLink({ client, guildId, targetDiscordId, targetMember, rawNick, actorId, force = false, silent = false }) {
   const nick = rawNick.trim();
-  if (!isValidNick(nick)) {
+  // O UUID só chega pelo /forcelink (o modal corta em 20 caracteres). É a saída
+  // da staff para o nick que nem a Mojang desempata.
+  if (!isValidNick(nick) && !isUuid(nick)) {
     return {
       ok: false,
       code: 'invalid_nick',
@@ -367,8 +369,8 @@ async function performLink({ client, guildId, targetDiscordId, targetMember, raw
     apiDown = isRateLimited(e);
     // Nick que pertence a mais de uma conta e que a API não resolveu sozinha.
     // Vincular no chute seria dar a conta de alguém a outra pessoa, então o
-    // caminho é dizer quais são os candidatos e deixar a staff escolher a grafia
-    // exata no /forcelink.
+    // caminho é dizer quais são os candidatos e deixar a staff vincular pelo
+    // UUID no /forcelink.
     if (isAmbiguousPlayer(e)) ambiguous = e.choices ?? [];
     if (!apiDown && !ambiguous) throw e;
   }
@@ -377,8 +379,8 @@ async function performLink({ client, guildId, targetDiscordId, targetMember, raw
     return {
       ok: false,
       code: 'ambiguous',
-      error: `O nick **${nick}** corresponde a mais de uma conta do WynnCraft${nomes ? ` (${nomes})` : ''}. Escreva o nick com a grafia exata (maiúsculas inclusas).`,
-      errorEn: `The username **${nick}** matches more than one WynnCraft account${nomes ? ` (${nomes})` : ''}. Type it with the exact spelling (capitalisation included).`,
+      error: `O nick **${nick}** corresponde a mais de uma conta do WynnCraft${nomes ? ` (${nomes})` : ''}. Escreva o nick com a grafia exata (maiúsculas inclusas) ou peça à staff para vincular pelo UUID.`,
+      errorEn: `The username **${nick}** matches more than one WynnCraft account${nomes ? ` (${nomes})` : ''}. Type it with the exact spelling (capitalisation included) or ask the staff to link you by UUID.`,
     };
   }
   if (apiDown) {
