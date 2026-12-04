@@ -2,7 +2,8 @@
 # API WynnCraft) e expõe bot.battomic.com para os arquivos públicos (o servidor
 # HTTP interno serve /health e /modpack em :8080). Buildado do repo pelo
 # Dokploy (projeto "outros", branch main). bot-mongo dedicado e isolado em
-# net-bot-data; egress + entrada do Traefik via dokploy-network.
+# net-bot-data. Entrada do Traefik e egress pela rede isolada outros-botwynncraft-swsknr,
+# criada pelo Dokploy ("Isolated Deployment" ligado). Fora da dokploy-network.
 
 services:
   bot:
@@ -33,15 +34,15 @@ services:
     # /modpack voltaria a servir o mods.rar congelado até o job rodar de novo.
     volumes:
       - vol-bot-modpack:/app/data
+    mem_limit: 512m
     networks:
       - net-bot-data
-      - dokploy-network
     # Traefik: expõe SÓ o HTTP interno (:8080) em bot.battomic.com. Mesmo padrão
     # de churras/sr. O /health também responde aí, mas o healthcheck do Dokploy
     # segue interno.
     labels:
       - traefik.enable=true
-      - traefik.docker.network=dokploy-network
+      - traefik.docker.network=outros-botwynncraft-swsknr
       - traefik.http.routers.wynn-web.rule=Host(`bot.battomic.com`)
       - traefik.http.routers.wynn-web.entrypoints=websecure
       - traefik.http.routers.wynn-web.tls=true
@@ -52,6 +53,8 @@ services:
   bot-mongo:
     image: mongo:7
     restart: unless-stopped
+    # Com limite, o Mongo dimensiona o cache pelo limite do container (~256 MB).
+    mem_limit: 768m
     environment:
       MONGO_INITDB_ROOT_USERNAME: root
       MONGO_INITDB_ROOT_PASSWORD: ${BOT_MONGO_ROOT_PASSWORD}
@@ -66,6 +69,4 @@ volumes:
 
 networks:
   net-bot-data:
-    external: true
-  dokploy-network:
     external: true
